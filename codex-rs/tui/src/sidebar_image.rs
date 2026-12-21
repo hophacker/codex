@@ -15,6 +15,7 @@ use ratatui::widgets::Widget;
 use crate::image_decode;
 use crate::image_decode::MAX_PREVIEW_EDGE;
 use crate::pets::ImageProtocol;
+use crate::pets::KittyPlacement;
 use crate::transcript_image::ImagePlacement;
 use crate::transcript_image::TranscriptImage;
 
@@ -90,14 +91,7 @@ impl SidebarImage {
     ) -> Option<ImagePlacement> {
         Line::from(self.label.as_str()).dim().render(area, buf);
         let available_rows = area.height.saturating_sub(1 + u16::from(area.height > 2));
-        // tmux uses Kitty's virtual placements. The shared placeholder renderer
-        // currently emits row marks for up to six rows.
-        let rows = if crate::tui::fullscreen_virtual_image_base().is_some() {
-            available_rows.min(6)
-        } else {
-            available_rows
-        };
-        let body = Rect::new(area.x, area.y.saturating_add(1), area.width, rows);
+        let body = Rect::new(area.x, area.y.saturating_add(1), area.width, available_rows);
         if body.is_empty() {
             return None;
         }
@@ -116,16 +110,13 @@ impl SidebarImage {
             ImageProtocol::KittyLocalFile => ImageProtocol::Kitty,
             other => other,
         };
-        let (width, height) = self.source_size;
-        let (max_width, max_height) = match protocol {
-            ImageProtocol::Sixel => (160, 80),
-            ImageProtocol::Kitty | ImageProtocol::KittyLocalFile => (width, height),
-        };
-        let scale = (f64::from((u32::from(body.width) * cw).min(max_width)) / f64::from(width))
-            .min(f64::from((u32::from(body.height) * ch).min(max_height)) / f64::from(height))
-            .min(1.0);
-        let pixel_width = (f64::from(width) * scale).round().max(1.0) as u32;
-        let pixel_height = (f64::from(height) * scale).round().max(1.0) as u32;
+        let (pixel_width, pixel_height) = fitted_size(
+            self.source_size,
+            body,
+            (cw, ch),
+            protocol,
+            crate::tui::fullscreen_virtual_image_base().is_some(),
+        );
         let columns = pixel_width.div_ceil(cw) as u16;
         let rows = pixel_height.div_ceil(ch) as u16;
         if !self.fitted.as_ref().is_some_and(|image| {
@@ -167,4 +158,33 @@ impl SidebarImage {
             terminal_id: None,
         })
     }
+}
+
+fn fitted_size(
+    (width, height): (u32, u32),
+    body: Rect,
+    (cw, ch): (u32, u32),
+    protocol: ImageProtocol,
+    virtual_placement: bool,
+) -> (u32, u32) {
+    let available_width = u32::from(body.width) * cw;
+    let available_height = u32::from(body.height) * ch;
+    let (max_width, max_height) = match protocol {
+        ImageProtocol::Sixel => (
+            available_width.min(160).min(width),
+            available_height.min(80).min(height),
+        ),
+        // Let the terminal scale the raster without increasing the PNG upload size.
+        ImageProtocol::Kitty | ImageProtocol::KittyLocalFile if virtual_placement => (
+            available_width,
+            u32::from(body.height.min(KittyPlacement::MAX_VIRTUAL_ROWS)) * ch,
+        ),
+        _ => (available_width.min(width), available_height.min(height)),
+    };
+    let scale =
+        (f64::from(max_width) / f64::from(width)).min(f64::from(max_height) / f64::from(height));
+    (
+        (f64::from(width) * scale).round().max(1.0) as u32,
+        (f64::from(height) * scale).round().max(1.0) as u32,
+    )
 }

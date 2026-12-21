@@ -88,3 +88,25 @@ fn sidebar_sends_pixels_directly_even_on_file_based_terminals() {
         assert!(output.contains("iVBORw0KGgo"));
     }
 }
+
+#[test]
+fn tmux_preview_fits_the_pane_and_preserves_aspect_ratio() {
+    let fit = |cols, rows, protocol, virtual_placement| {
+        super::fitted_size(
+            (390, 780),
+            Rect::new(0, 0, cols, rows),
+            (15, 30),
+            protocol,
+            virtual_placement,
+        )
+    };
+    assert_eq!(fit(64, 48, ImageProtocol::Kitty, true), (720, 1440));
+    assert_eq!(fit(12, 48, ImageProtocol::Kitty, true), (180, 360));
+    assert_eq!(fit(64, 48, ImageProtocol::Kitty, false), (390, 780));
+    assert_eq!(fit(64, 48, ImageProtocol::Sixel, false), (40, 80));
+    let max_rows = u32::from(KittyPlacement::MAX_VIRTUAL_ROWS);
+    assert_eq!(
+        fit(500, 500, ImageProtocol::Kitty, true),
+        (15 * max_rows, 30 * max_rows)
+    );
+}
